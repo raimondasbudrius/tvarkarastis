@@ -18,6 +18,8 @@ CSV/gviz endpoint'ai spalvų negrąžina, todėl reikalingas nemokamas API rakta
 
 Pastabos:
 - Be rakto programa veikia įprastai, tik keitimai nebus paryškinti.
+- Raktą rekomenduojama apriboti pagal HTTP referrer (Google Cloud Console →
+  „API key restrictions“), kad jo negalėtų naudoti svetainės.
 - Lentelė turi būti bendrinama „visi, turintys nuorodą“ (kaip ir dabar).
 - „Publish to web“ (2PACX) ID spalvų nuskaitymo nepalaiko.
 - Geltonos spalvos aptikimas atpažįsta visus Google Sheets paletės geltonus
@@ -37,6 +39,8 @@ Tam skirti failai: [`manifest.json`](manifest.json),
 Po pirmo apsilankymo service worker išsaugo puslapį, piktogramas ir manifestą,
 todėl be interneto puslapis vis tiek atsidaro ir rodo paskutinius sėkmingai
 nuskaitytus duomenis su įspėjimu „Rodomi paskutiniai išsaugoti duomenys“.
+Puslapis iš podėlio grąžinamas iškart, o naujesnė jo versija atsisiunčiama
+fone, todėl programėlė atsidaro akimirksniu net lėtame tinkle.
 
 Pakeitus piktogramas ar kitus programėlės failus, `service-worker.js` faile
 padidinkite `CACHE_NAME` versiją (pvz., `tvarkarastis-v2`), kad telefonai
@@ -83,8 +87,10 @@ kintamųjų rinkinį.
   įspėjimu „Rodomi paskutiniai išsaugoti duomenys (nuo …)“, o ne klaidos
   pranešimas. Juos naršyklė saugo 30 dienų.
 - Išsaugoti duomenys parodomi **iš karto** atidarius puslapį, nelaukiant tinklo;
-  naujausi duomenys (CSV ir keitimų spalvos – lygiagrečiai) nuskaitomi fone ir
-  pakeičia vaizdą, kai tik atsako Google Sheets.
+  naujausi duomenys nuskaitomi fone ir pakeičia vaizdą, kai tik atsako Google
+  Sheets. Tvarkaraštis (CSV) parodomas nelaukiant keitimų spalvų, o geltoni
+  keitimai pridedami jiems atėjus. Automatinis atnaujinimas vyksta tik
+  matomame skirtuke ir esant internetui (sugrįžus – jei duomenys pasenę).
 - Puslapiui nebereikia Bootstrap CDN: kraunamasis ratukas įrašytas pačiame
   faile, todėl tvarkaraštis atsidaro ir be interneto (jei duomenys jau buvo
   nuskaityti anksčiau).

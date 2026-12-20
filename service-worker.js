@@ -2,7 +2,7 @@
 // Podėlyje laikomas tik pats puslapis ir jo failai – tvarkaraščio duomenis
 // programėlė saugo atskirai (localStorage) ir be interneto rodo paskutinius
 // sėkmingai nuskaitytus duomenis.
-const CACHE_NAME = 'tvarkarastis-v1';
+const CACHE_NAME = 'tvarkarastis-v2';
 
 const APP_SHELL = [
     './index.html',
@@ -39,19 +39,24 @@ self.addEventListener('fetch', (event) => {
     // Google Sheets ir kiti svetimi adresai – visada iš tinklo.
     if (url.origin !== self.location.origin) return;
 
-    // Puslapio atidarymas: pirmiausia tinklas (kad atnaujinimai matytųsi
-    // iškart), o be interneto – podėlyje išsaugotas puslapis.
+    // Puslapio atidarymas: iš karto grąžinamas podėlyje esantis puslapis, o
+    // naujesnė jo versija atsisiunčiama fone (stale-while-revalidate). Taip
+    // programėlė atsidaro akimirksniu net lėtame tinkle, o atnaujinimai
+    // panaudojami kitą kartą atidarius.
     if (request.mode === 'navigate') {
+        const networkUpdate = caches.open(CACHE_NAME).then((cache) =>
+            fetch(request).then((response) => {
+                if (response && response.ok) {
+                    cache.put('./index.html', response.clone());
+                }
+                return response;
+            })
+        );
+        event.waitUntil(networkUpdate.catch(() => {}));
         event.respondWith(
-            fetch(request)
-                .then((response) => {
-                    if (response.ok) {
-                        const copy = response.clone();
-                        caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
-                    }
-                    return response;
-                })
-                .catch(() => caches.match('./index.html').then((cached) => cached || Response.error()))
+            caches.match('./index.html').then((cached) =>
+                cached || networkUpdate.catch(() => Response.error())
+            )
         );
         return;
     }

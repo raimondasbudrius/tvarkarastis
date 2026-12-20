@@ -1183,6 +1183,8 @@ async function fetchData() {
         // Published sheet CSV format (works with CORS for public sheets)
         urls.push(`${base}/pub?output=csv&gid=${GID}`);
     }
+    // gviz CSV: atsako tiesiogiai (be peradresavimo), todėl greitesnis už export.
+    urls.push(`${base}/gviz/tq?tqx=out:csv&gid=${GID}`);
     // Raw CSV export (full fidelity, CORS-enabled for link-shared sheets)
     urls.push(`${base}/export?format=csv&gid=${GID}`);
     
@@ -1266,7 +1268,26 @@ async function fetchData() {
 
     // Tvarkaraščio lapo pavadinimas pagal GID. Pavadinimas keičiasi kas pusmetį
     // („2026-2027 m.m. I pusmetis“), todėl jo negalima įrašyti į kodą –
-    // nuskaitome iš pigių API metaduomenų.
+    // nuskaitome iš pigių API metaduomenų. Išsaugomas naršyklėje, kad kas
+    // kartą atidarius nereikėtų papildomo tinklo karto prieš spalvų užklausą.
+    const SHEET_TITLE_KEY = 'tvarkarastis:lapo-pavadinimas';
+
+    function readCachedSheetTitle() {
+        try {
+            return localStorage.getItem(SHEET_TITLE_KEY) || null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function saveCachedSheetTitle(title) {
+        try {
+            if (title) localStorage.setItem(SHEET_TITLE_KEY, title);
+        } catch (e) {
+            // Saugykla nedirba – ir be podėlio veiks.
+        }
+    }
+
     async function fetchSheetTitle() {
         const fields = encodeURIComponent('sheets.properties(sheetId,title)');
         const url = `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}?fields=${fields}&key=${GOOGLE_API_KEY}`;
@@ -1274,7 +1295,9 @@ async function fetchData() {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         const sheet = (data.sheets || []).find(s => s.properties && s.properties.sheetId === Number(GID));
-        return sheet ? sheet.properties.title : null;
+        const title = sheet ? sheet.properties.title : null;
+        if (title) saveCachedSheetTitle(title);
+        return title;
     }
 
     async function fetchYellowCells() {
@@ -1288,39 +1311,60 @@ async function fetchData() {
             return empty;
         }
         try {
-            const fields = 'sheets(properties(sheetId,title),data.rowData.values(formattedValue,userEnteredFormat.backgroundColor,effectiveFormat.backgroundColor))';
+            // effectiveFormat.backgroundColor atspindi galutinę langelio spalvą
+            // (įskaitant temą / sąlyginį formatavimą) ir yra ~3 kartus mažesnis
+            // atsakymas už abiejų formatų užklausimą.
+            const fields = 'sheets(properties(sheetId,title),data.rowData.values(formattedValue,effectiveFormat.backgroundColor))';
             const base = `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}?includeGridData=true`;
             const fieldsParam = `fields=${encodeURIComponent(fields)}&key=${GOOGLE_API_KEY}`;
 
             // Sparčioji užklausa: tik tvarkaraščio lapas ir ribotas eilučių
-            // diapazonas (~2,4 MB vietoj ~46 MB, kai siunčiamas visas dokumento
+            // diapazonas (~0,65 MB vietoj ~46 MB, kai siunčiamas visas dokumento
             // tinklelis su 4 lapais ir ~1000 suformatuotų eilučių).
             let data = null;
-            try {
-                const title = await fetchSheetTitle();
-                if (title) {
+            let title = readCachedSheetTitle();
+            // Išsaugotas pavadinimas gali būti pasenęs (pasikeitė pusmetis) –
+            // tuomet bandome dar kartą su šviežiai nuskaitytu pavadinimu.
+            for (let attempt = 0; attempt < 2 && !data; attempt++) {
+                if (!title) {
+                    try {
+                        title = await fetchSheetTitle();
+                    } catch (e) {
+                        console.warn('⚠️ Nepavyko nustatyti lapo pavadinimo:', e.message);
+                        break;
+                    }
+                }
+                if (!title) break;
+                try {
                     const range = `'${title.replace(/'/g, "''")}'!A1:${CHANGE_COLS_LAST}${CHANGE_ROWS_MAX}`;
                     const url = `${base}&ranges=${encodeURIComponent(range)}&${fieldsParam}`;
                     const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
                     if (res.ok) {
                         data = await res.json();
                     } else {
-                        console.warn(`⚠️ Google Sheets API klaida ${res.status} (lapo diapazonas) – skaitoma visa lentelė.`);
+                        console.warn(`⚠️ Google Sheets API klaida ${res.status} (lapo diapazonas) – bandome iš naujo.`);
+                        title = null;
                     }
+                } catch (e) {
+                    console.warn('⚠️ Spalvų užklausa nepavyko:', e.message);
+                    break;
                 }
-            } catch (e) {
-                console.warn('⚠️ Nepavyko nustatyti lapo pavadinimo – skaitoma visa lentelė:', e.message);
             }
 
             // Atsarginis kelias: jei siaura užklausa nepavyko, keitimai vis tiek
             // turi būti paryškinti, todėl nuskaitomas visas dokumentas.
             if (!data) {
-                const res = await fetch(`${base}&${fieldsParam}`, { signal: AbortSignal.timeout(30000) });
-                if (!res.ok) {
-                    console.warn(`⚠️ Google Sheets API klaida ${res.status} – keitimai nebus paryškinti.`);
+                try {
+                    const res = await fetch(`${base}&${fieldsParam}`, { signal: AbortSignal.timeout(30000) });
+                    if (!res.ok) {
+                        console.warn(`⚠️ Google Sheets API klaida ${res.status} – keitimai nebus paryškinti.`);
+                        return empty;
+                    }
+                    data = await res.json();
+                } catch (e) {
+                    console.warn('⚠️ Nepavyko nuskaityti langelių spalvų:', e.message);
                     return empty;
                 }
-                data = await res.json();
             }
             const sheet = (data.sheets || []).find(s => s.properties && s.properties.sheetId === Number(GID));
             if (!sheet) {
@@ -1343,8 +1387,8 @@ async function fetchData() {
                 for (let c = 5; c <= 44; c++) {
                     const cell = values[c];
                     if (!cell) continue;
-                    const bg = (cell.userEnteredFormat && cell.userEnteredFormat.backgroundColor)
-                        || (cell.effectiveFormat && cell.effectiveFormat.backgroundColor);
+                    const bg = (cell.effectiveFormat && cell.effectiveFormat.backgroundColor)
+                        || (cell.userEnteredFormat && cell.userEnteredFormat.backgroundColor);
                     if (!isYellowColor(bg)) continue;
                     const jsDay = Math.floor((c - 5) / 8) + 1;
                     const period = ((c - 5) % 8) + 1;
@@ -2387,6 +2431,19 @@ async function fetchData() {
         }
     }
 
+    // Nuskaito naujausius duomenis lygiagrečiai (CSV ir spalvas) ir pritaiko.
+    async function fetchFreshSchedule() {
+        const [rows, changedKeys] = await Promise.all([fetchData(), fetchYellowCells()]);
+        parseSchedule(rows, changedKeys);
+        saveScheduleCache(changedKeys);
+    }
+
+    function renderCurrentView() {
+        renderTimeline();
+        updateHeaderDay();
+        updateNoLessonsScreen();
+    }
+
     async function init() {
         // Tema – prieš pirmą atvaizdavimą, kad neblykstelėtų fonas.
         applyTheme(readTheme());
@@ -2406,42 +2463,49 @@ async function fetchData() {
             selectedDay = 1;
         }
 
-        let cachedSavedAt = null;
+        buildDaySelector();
+        setupFilters();
 
-        try {
-            const rows = await fetchData();
-            const changedKeys = await fetchYellowCells();
-            parseSchedule(rows, changedKeys);
-            saveScheduleCache(changedKeys);
-        } catch (err) {
-            console.error('❌ Nepavyko nuskaityti tvarkaraščio:', err);
-            const cached = loadScheduleCache();
-            if (!cached) {
-                showFatalError(err);
-                return;
-            }
+        // Jei podėlyje yra išsaugotų duomenų – rodomi iškart, nelaukiant
+        // tinklo, o naujausi duomenys nuskaitomi fone ir pakeičia vaizdą.
+        let cachedSavedAt = null;
+        const cached = loadScheduleCache();
+        if (cached) {
             try {
                 parseSchedule(parseCSV(cached.csv), new Set(cached.changed || []));
                 cachedSavedAt = cached.savedAt;
-                console.log('📦 Rodomi podėlyje išsaugoti duomenys.');
             } catch (cacheErr) {
-                console.error('❌ Podėlio duomenys netinkami:', cacheErr);
-                showFatalError(err);
-                return;
+                console.warn('⚠️ Podėlio duomenys netinkami:', cacheErr.message);
             }
         }
 
-        // Telefone įsiminta klasė pritaikoma prieš pirmą atvaizdavimą.
-        applySavedClassOnPhone();
+        if (cachedSavedAt) {
+            // Telefone įsiminta klasė pritaikoma prieš pirmą atvaizdavimą.
+            applySavedClassOnPhone();
+            document.getElementById('loading').style.display = 'none';
+            renderCurrentView();
 
-        buildDaySelector();
-        setupFilters();
-        renderTimeline();
-        updateHeaderDay();
-
-        document.getElementById('loading').style.display = 'none';
-        updateNoLessonsScreen();
-        if (cachedSavedAt) showCachedNotice(cachedSavedAt);
+            fetchFreshSchedule()
+                .then(() => {
+                    hideCachedNotice();
+                    renderCurrentView();
+                })
+                .catch((err) => {
+                    console.error('❌ Nepavyko nuskaityti tvarkaraščio:', err);
+                    showCachedNotice(cachedSavedAt);
+                });
+        } else {
+            try {
+                await fetchFreshSchedule();
+            } catch (err) {
+                console.error('❌ Nepavyko nuskaityti tvarkaraščio:', err);
+                showFatalError(err);
+                return;
+            }
+            applySavedClassOnPhone();
+            renderCurrentView();
+            document.getElementById('loading').style.display = 'none';
+        }
 
         updateClock();
         setInterval(updateClock, 1000);
@@ -2477,20 +2541,15 @@ async function fetchData() {
         setInterval(async () => {
             try {
                 console.log('🔄 Refreshing schedule data...');
-                const rows = await fetchData();
-                const changedKeys = await fetchYellowCells();
-                parseSchedule(rows, changedKeys);
-                saveScheduleCache(changedKeys);
+                await fetchFreshSchedule();
                 hideCachedNotice();
-                renderTimeline();
-                updateHeaderDay();
-                updateNoLessonsScreen();
+                renderCurrentView();
                 console.log('✅ Schedule data refreshed');
             } catch (err) {
                 console.error('❌ Failed to refresh data:', err);
                 // Ekrane liks ankstesni duomenys – parodykime, nuo kada jie.
-                const cached = loadScheduleCache();
-                if (cached) showCachedNotice(cached.savedAt);
+                const latest = loadScheduleCache();
+                if (latest) showCachedNotice(latest.savedAt);
             }
         }, 10 * 60 * 1000);
     }

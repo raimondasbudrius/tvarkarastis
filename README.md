@@ -82,6 +82,9 @@ kintamųjų rinkinį.
 - Nutrūkus internetui rodomi paskutiniai sėkmingai nuskaityti duomenys su
   įspėjimu „Rodomi paskutiniai išsaugoti duomenys (nuo …)“, o ne klaidos
   pranešimas. Juos naršyklė saugo 30 dienų.
+- Išsaugoti duomenys parodomi **iš karto** atidarius puslapį, nelaukiant tinklo;
+  naujausi duomenys (CSV ir keitimų spalvos – lygiagrečiai) nuskaitomi fone ir
+  pakeičia vaizdą, kai tik atsako Google Sheets.
 - Puslapiui nebereikia Bootstrap CDN: kraunamasis ratukas įrašytas pačiame
   faile, todėl tvarkaraštis atsidaro ir be interneto (jei duomenys jau buvo
   nuskaityti anksčiau).

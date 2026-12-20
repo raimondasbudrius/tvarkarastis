@@ -2,7 +2,7 @@
 // Podėlyje laikomas tik pats puslapis ir jo failai – tvarkaraščio duomenis
 // programėlė saugo atskirai (localStorage) ir be interneto rodo paskutinius
 // sėkmingai nuskaitytus duomenis.
-const CACHE_NAME = 'tvarkarastis-v2';
+const CACHE_NAME = 'tvarkarastis-v3';
 
 const APP_SHELL = [
     './index.html',
